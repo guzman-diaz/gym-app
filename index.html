@@ -930,6 +930,7 @@ function settingsView(){
     <p>${nSets(S.db).toLocaleString('en-GB')} sets stored in this browser.<br><span class="mut small">Last backup outside the browser: ${when}${S.backup?' · '+esc(S.backup.name):''}${S.changes?` · <span class="warn">${S.changes} changes not backed up</span>`:''}</span></p>
     ${folder}${B.error?`<div class="msg er">${esc(B.error)}</div>`:''}
     <button class="big pri" data-act="save-copy">Back up now</button>
+    <button class="big" data-act="download">Download a copy</button>
     <button class="big" data-act="load">Load a backup (FitNotes or this app)</button>
     <p class="mut small">Loading a backup replaces the data with the file’s, and also keeps any sets that exist only in the app.${S.source?' Last file loaded: '+esc(S.source)+'.':''}</p></div>
   ${ghCard()}
@@ -937,7 +938,7 @@ function settingsView(){
   <div class="card"><h2>Training and planning</h2>${num('step','Weight step (kg)',0.25)}${num('gap','Days before repeating an exercise',1)}${ck('noFloor','Exclude floor exercises')}
    ${[0,1,2].map(i=>`<label class="field"><span>Quick mix ${i+1}</span><input type="text" data-mix="${i}" value="${esc(p.mixes[i]||'')}"></label>`).join('')}</div>
   <details class="card"><summary>Exercises available to the generator</summary>${pool}</details>
-  <div class="card danger"><h2>Reset</h2>${S.askReset?`<p><b>This erases everything in the app:</b> ${nSets(S.db).toLocaleString('en-GB')} sets, your plans, your settings, the backup folder choice and the GitHub connection. It cannot be undone.</p>
+  <div class="card danger"><h2>Reset</h2>${S.askReset?`<p><b>This erases everything in the app:</b> ${nSets(S.db).toLocaleString('en-GB')} sets, your plans, your settings and the backup folder choice. It cannot be undone. The GitHub connection is kept.</p>
     <p>${S.changes?`<b>${S.changes} changes have not been backed up.</b> `:''}Backups already on the phone or on GitHub are not deleted.</p>
     <div class="two"><button data-act="resetno">Cancel</button><button class="del" data-act="resetyes">Erase everything</button></div>`
     :'<button class="big del" data-act="reset">Reset all data</button>'}</div>`;
@@ -1382,7 +1383,8 @@ async function resetAll(){
   clearTimeout(B.timer);
   B.dir=null;B.perm='none';B.error='';B.asked=false;
   await idbDo('readwrite',s=>s.delete('dir'));
-  await ghDisconnect();G.form={repo:'',token:''};
+  clearTimeout(G.timer);G.error='';G.conflict=false; // the GitHub connection stays
+  if(G.cfg){G.cfg.dirty=0;await ghSave()}
   S.db.close();S.db=emptyDb();
   S.prefs=JSON.parse(JSON.stringify(PREFS));S.meta={};S.changes=0;S.backup=null;S.source='';
   S.cur=null;S.sel=null;S.trainDate=null;S.planDate=null;S.askReset=false;S.histStale=true;
@@ -1427,6 +1429,7 @@ document.addEventListener('click',ev=>{
   if(a!=='save-copy'&&a!=='folder'&&a!=='nofolder')askPermission();
   if(a==='load')return $('#file').click();
   if(a==='save-copy')return void saveCopy();
+  if(a==='download'){try{downloadCopy()}catch(e){S.msg={er:true,h:'Could not save the backup: '+esc(e.message||e)}}render();return window.scrollTo(0,0)}
   if(a==='folder')return void chooseFolder();
   if(a==='nofolder')return void forgetFolder();
   if(a==='gh-connect')return void ghConnect();
