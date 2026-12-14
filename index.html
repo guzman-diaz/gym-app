@@ -420,7 +420,7 @@ function persist(){
   return writing;
 }
 // every change to the data goes through here: stored at once, copied to the folder shortly after
-function changed(){S.changes++;S.histStale=true;persist();scheduleCopy()}
+function changed(){S.changes++;S.histStale=true;persist();scheduleCopy();scheduleUpload()}
 
 function b64bytes(b){const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u}
 async function getSQL(){if(!S.SQL)S.SQL=await initSqlJs({wasmBinary:b64bytes(WASM_B64)});return S.SQL}
@@ -614,7 +614,10 @@ function downloadCopy(){
 }
 async function saveCopy(){
   try{
-    if(B.dir){
+    if(G.cfg){
+      if(await ghUpload())S.msg={h:'Backup uploaded to GitHub.'};
+      else if(nSets(S.db)){const why=G.error;downloadCopy();S.msg={er:true,h:esc(why)+' '+S.msg.h}}
+    }else if(B.dir){
       B.perm=await B.dir.requestPermission({mode:'readwrite'});
       clearTimeout(B.timer);
       if(await writeFolder())S.msg={h:`Backup <b>${esc(S.backup.name)}</b> saved in “${esc(B.dir.name)}”.`};
@@ -677,6 +680,112 @@ async function importFile(file){
     S.msg={h:`Loaded <b>${esc(file.name)}</b>: ${n.toLocaleString('en-GB')} sets.`+(kept?` Kept ${kept} that were only in the app.`:'')};
   }catch(e){if(db)db.close();S.msg={er:true,h:esc(e.message||e)}}
   render();
+}
+
+/* ---------- copy in a private GitHub repository ----------
+   One file, gym.fitnotes; every upload is a commit, so earlier versions stay in the repository.
+   The token is kept apart from the database: it never travels inside a backup. */
+const GH_FILE='gym.fitnotes';
+const G={cfg:null,form:{repo:'',token:''},job:null,timer:0,error:'',conflict:false,busy:false};
+const ghSave=()=>idbDo('readwrite',s=>G.cfg?s.put(G.cfg,'github'):s.delete('github'));
+
+async function ghApi(cfg,path,opts={}){
+  let r;
+  try{
+    r=await fetch('https://api.github.com'+path,{...opts,cache:'no-store',
+      headers:{Authorization:'Bearer '+cfg.token,Accept:opts.raw?'application/vnd.github.raw+json':'application/vnd.github+json'}});
+  }catch(e){throw new Error('No connection to GitHub.')}
+  if(r.status===404&&opts.optional)return null;
+  if(r.status===409&&opts.optional)return null; // repository with no commits yet
+  if(!r.ok)throw new Error(r.status===401?'GitHub rejected the token (wrong or expired).':
+    r.status===403||r.status===404?'The token cannot reach that repository or lacks “Contents: read and write”.':'GitHub error '+r.status+'.');
+  return r;
+}
+// the backup on GitHub: its sha and the number of sets noted in its commit message
+async function ghRemote(cfg){
+  const list=await ghApi(cfg,`/repos/${cfg.repo}/contents/`,{optional:true});
+  const f=list&&(await list.json()).find(x=>x.name===GH_FILE);
+  if(!f)return null;
+  const c=await (await ghApi(cfg,`/repos/${cfg.repo}/commits?path=${GH_FILE}&per_page=1`)).json();
+  return {sha:f.sha,sets:parseInt(c[0]?.commit.message,10)||0};
+}
+function base64(bytes){
+  let s='';
+  for(let i=0;i<bytes.length;i+=0x8000)s+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));
+  return btoa(s);
+}
+function ghUpload(force){
+  if(!G.cfg)return Promise.resolve(false);
+  if(G.job)return G.job;
+  clearTimeout(G.timer);
+  G.job=(async()=>{
+    const cfg=G.cfg;
+    try{
+      const n=nSets(S.db);if(!n)return false;        // never upload an empty history
+      const mark=cfg.dirty,changes=S.changes,content=base64(copyBytes());
+      const old=await ghRemote(cfg);
+      if(old&&old.sets>n+5&&!force){
+        G.conflict=true;
+        throw new Error(`GitHub holds more sets (${old.sets}) than this phone (${n}), so it was not overwritten.`);
+      }
+      await ghApi(cfg,`/repos/${cfg.repo}/contents/${GH_FILE}`,{method:'PUT',
+        body:JSON.stringify({message:`${n} sets`,content,...(old?{sha:old.sha}:{})})});
+      if(G.cfg!==cfg)return false;                  // disconnected meanwhile
+      if(cfg.dirty===mark)cfg.dirty=0;
+      cfg.at=Date.now();G.error='';G.conflict=false;
+      await ghSave();markCopied('github',GH_FILE,changes);
+      return true;
+    }catch(e){G.error=String(e.message||e);return false}
+  })().finally(()=>{G.job=null;renderTop();if(S.tab==='settings')render()});
+  return G.job;
+}
+// after a change: upload once things have been quiet for a while (Finish workout uploads at once)
+function scheduleUpload(){
+  if(!G.cfg)return;
+  G.cfg.dirty=(G.cfg.dirty||0)+1;ghSave();
+  clearTimeout(G.timer);G.timer=setTimeout(ghUpload,5*60e3);
+}
+const uploadPending=()=>{if(G.cfg?.dirty)ghUpload()};
+
+async function ghRestore(){
+  try{
+    const r=await ghApi(G.cfg,`/repos/${G.cfg.repo}/contents/${GH_FILE}`,{raw:true,optional:true});
+    if(!r)S.msg={h:'There is no backup in that repository yet.'};
+    else await importFile(new File([await r.arrayBuffer()],'GitHub backup'));
+  }catch(e){S.msg={er:true,h:esc(e.message||e)}}
+  render();window.scrollTo(0,0);
+}
+async function ghConnect(){
+  const token=G.form.token.trim();let repo=G.form.repo.trim().replace(/^https:\/\/github\.com\//,'').replace(/\/$/,'');
+  if(!repo||!token){S.msg={er:true,h:'Fill in both the repository and the token.'};return render()}
+  if(G.busy)return;G.busy=true;
+  try{
+    const cfg={repo,token,dirty:0,at:0};
+    if(!repo.includes('/'))cfg.repo=(await (await ghApi(cfg,'/user')).json()).login+'/'+repo;
+    const info=await (await ghApi(cfg,'/repos/'+cfg.repo)).json();
+    if(!info.private)throw new Error('That repository is public: anyone could read your history. Use a private one.');
+    const old=await ghRemote(cfg);
+    G.cfg=cfg;G.form={repo:'',token:''};G.error='';G.conflict=false;await ghSave();
+    // a new phone: the copy on GitHub holds more than the app
+    if(old&&old.sets>nSets(S.db)&&confirm(`GitHub has a backup with ${old.sets} sets. Restore it on this phone?`)){
+      await ghRestore();await ghUpload();
+    }else if(await ghUpload())S.msg={h:'Connected. First backup uploaded to GitHub.'};
+    else S.msg={h:'Connected to GitHub.'+(G.error?' '+esc(G.error):' The first backup will be uploaded once you log a set.')};
+  }catch(e){S.msg={er:true,h:esc(e.message||e)}}
+  finally{G.busy=false}
+  render();window.scrollTo(0,0);
+}
+async function ghDisconnect(){clearTimeout(G.timer);G.cfg=null;G.error='';G.conflict=false;await ghSave();render()}
+function ghCard(){
+  if(!G.cfg)return `<div class="card"><h2>GitHub backup</h2><p class="mut small">Uploads your history to a private repository after each workout.</p>
+    <label class="field"><span>Repository</span><input type="text" data-gh="repo" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="gym-backup-1" value="${esc(G.form.repo)}"></label>
+    <label class="field"><span>Token</span><input type="password" data-gh="token" autocomplete="off" placeholder="github_pat_…" value="${esc(G.form.token)}"></label>
+    <button class="big pri" data-act="gh-connect">Connect</button></div>`;
+  return `<div class="card"><h2>GitHub backup</h2><p><b>${esc(G.cfg.repo)}</b><br><span class="mut small">Last upload: ${G.cfg.at?new Date(G.cfg.at).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'never'}${G.cfg.dirty?' · <span class="warn">changes waiting to be uploaded</span>':''}</span></p>
+    ${G.error?`<div class="msg er">${esc(G.error)}</div>`:''}
+    <button class="big" data-act="gh-restore">Restore from GitHub</button>
+    ${G.conflict?'<button class="big del" data-act="gh-replace">Overwrite GitHub with this phone</button>':''}
+    <button class="ghost" data-act="gh-off">Disconnect</button></div>`;
 }
 
 /* ---------- shared pieces ---------- */
@@ -812,7 +921,7 @@ function settingsView(){
   const ck=(k,l)=>`<label class="field"><span>${l}</span><input type="checkbox" data-pref="${k}" ${p[k]?'checked':''}></label>`;
   const when=S.backup?new Date(S.backup.at).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'never';
   let folder;
-  if(!CAN_FOLDER)folder='<p class="msg wn">This browser cannot write to a folder you choose, so there is no automatic folder backup. Tap “Back up now” when you finish training.</p>';
+  if(!CAN_FOLDER)folder=G.cfg?'':'<p class="msg wn">This browser cannot write to a folder you choose, so there is no automatic folder backup. Tap “Back up now” when you finish training.</p>';
   else if(B.dir)folder=`<p>Folder: <b>${esc(B.dir.name)}</b> ${B.perm==='granted'?'<span class="acc">· automatic backup on</span>':'<span class="warn">· permission needed: tap “Back up now”</span>'}</p><div class="row"><button data-act="folder">Change folder</button><button class="ghost" data-act="nofolder">Turn off</button></div>`;
   else folder='<p class="mut small">Choose a folder on your phone: the app will write a backup there after every change.</p><button class="big" data-act="folder">Choose backup folder</button>';
   let pool='';
@@ -823,12 +932,13 @@ function settingsView(){
     <button class="big pri" data-act="save-copy">Back up now</button>
     <button class="big" data-act="load">Load a backup (FitNotes or this app)</button>
     <p class="mut small">Loading a backup replaces the data with the file’s, and also keeps any sets that exist only in the app.${S.source?' Last file loaded: '+esc(S.source)+'.':''}</p></div>
+  ${ghCard()}
   <div class="card"><h2>Rest timer</h2>${num('rest','Seconds',5)}${ck('auto','Start when a set is saved')}${ck('sound','Beep')}${ck('vibrate','Vibrate')}</div>
   <div class="card"><h2>Training and planning</h2>${num('step','Weight step (kg)',0.25)}${num('gap','Days before repeating an exercise',1)}${ck('noFloor','Exclude floor exercises')}
    ${[0,1,2].map(i=>`<label class="field"><span>Quick mix ${i+1}</span><input type="text" data-mix="${i}" value="${esc(p.mixes[i]||'')}"></label>`).join('')}</div>
   <details class="card"><summary>Exercises available to the generator</summary>${pool}</details>
-  <div class="card danger"><h2>Reset</h2>${S.askReset?`<p><b>This erases everything in the app:</b> ${nSets(S.db).toLocaleString('en-GB')} sets, your plans, your settings and the backup folder choice. It cannot be undone.</p>
-    <p>${S.changes?`<b>${S.changes} changes have not been backed up.</b> `:''}Backup files already saved on the phone are not deleted.</p>
+  <div class="card danger"><h2>Reset</h2>${S.askReset?`<p><b>This erases everything in the app:</b> ${nSets(S.db).toLocaleString('en-GB')} sets, your plans, your settings, the backup folder choice and the GitHub connection. It cannot be undone.</p>
+    <p>${S.changes?`<b>${S.changes} changes have not been backed up.</b> `:''}Backups already on the phone or on GitHub are not deleted.</p>
     <div class="two"><button data-act="resetno">Cancel</button><button class="del" data-act="resetyes">Erase everything</button></div>`
     :'<button class="big del" data-act="reset">Reset all data</button>'}</div>`;
 }
@@ -1272,6 +1382,7 @@ async function resetAll(){
   clearTimeout(B.timer);
   B.dir=null;B.perm='none';B.error='';B.asked=false;
   await idbDo('readwrite',s=>s.delete('dir'));
+  await ghDisconnect();G.form={repo:'',token:''};
   S.db.close();S.db=emptyDb();
   S.prefs=JSON.parse(JSON.stringify(PREFS));S.meta={};S.changes=0;S.backup=null;S.source='';
   S.cur=null;S.sel=null;S.trainDate=null;S.planDate=null;S.askReset=false;S.histStale=true;
@@ -1318,6 +1429,10 @@ document.addEventListener('click',ev=>{
   if(a==='save-copy')return void saveCopy();
   if(a==='folder')return void chooseFolder();
   if(a==='nofolder')return void forgetFolder();
+  if(a==='gh-connect')return void ghConnect();
+  if(a==='gh-restore')return void ghRestore();
+  if(a==='gh-replace')return void ghUpload(true);
+  if(a==='gh-off')return void ghDisconnect();
   if(S.tab==='train')keepAwake();
   if(a!=='step')S.msg=null;
   if(a==='tab'){
@@ -1354,6 +1469,7 @@ document.addEventListener('click',ev=>{
 document.addEventListener('input',ev=>{
   const t=ev.target;
   if(t.id==='q'||t.id==='hq')return H.input(t);
+  if(t.dataset.gh){G.form[t.dataset.gh]=t.value;return}
   const f=t.dataset.f;if(f)S[f]=Math.max(0,f==='r'?Math.round(+t.value||0):+t.value||0);
 });
 document.addEventListener('focusin',ev=>{if(ev.target.dataset.f)ev.target.select()});
@@ -1375,6 +1491,7 @@ window.addEventListener('popstate',ev=>{
   else if(ev.state?.nav)navRestore(ev.state.nav);
   else if(ev.state?.base)toast('Press back again to exit');
 });
+window.addEventListener('online',()=>{if(S.db&&G.error)uploadPending()});
 window.addEventListener('pagehide',()=>{if(B.dir&&S.changes)writeFolder()});
 document.addEventListener('visibilitychange',()=>{
   if(!S.db)return;
@@ -1395,8 +1512,10 @@ async function load(){
   if(CAN_FOLDER){
     try{B.dir=await idbDo('readonly',s=>s.get('dir'))||null;if(B.dir)B.perm=await B.dir.queryPermission({mode:'readwrite'})}catch(e){B.dir=null}
   }
+  G.cfg=await idbDo('readonly',s=>s.get('github'))||null;
   render();
   if(B.perm==='granted'&&S.changes)writeFolder();
+  uploadPending();
   navigator.storage?.persist?.().catch(()=>{}); // ask the browser never to evict the data
 }
 async function start(){
@@ -1411,7 +1530,7 @@ async function start(){
   }catch(e){S.db=null;S.fatal='The saved data could not be read, so nothing has been touched. Close the browser and open the app again. ('+esc(e.message||e)+')';render()}
   if(location.protocol.startsWith('http')&&'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
-window.__app={S,B,importFile,writeFolder,copyBytes,q};
+window.__app={S,B,G,importFile,writeFolder,copyBytes,q};
 start();
 </script>
 </body>
