@@ -143,6 +143,9 @@ table.log i{font-style:normal;color:var(--mut);font-size:13px;display:inline-blo
 
 select.add[data-next]{border:1px solid var(--acc);background-color:rgba(74,222,128,.12);color:var(--acc);font-weight:600}
 select.add[data-next] option{background:var(--card);color:var(--tx);font-weight:400}
+.card.danger{border:1px solid #f87171}
+.card.danger h2,.card.danger p{color:#f87171}
+.card.danger button.del{background:#b91c1c;color:#fff}
 </style>
 </head>
 <body>
@@ -823,7 +826,11 @@ function settingsView(){
   <div class="card"><h2>Rest timer</h2>${num('rest','Seconds',5)}${ck('auto','Start when a set is saved')}${ck('sound','Beep')}${ck('vibrate','Vibrate')}</div>
   <div class="card"><h2>Training and planning</h2>${num('step','Weight step (kg)',0.25)}${num('gap','Days before repeating an exercise',1)}${ck('noFloor','Exclude floor exercises')}
    ${[0,1,2].map(i=>`<label class="field"><span>Quick mix ${i+1}</span><input type="text" data-mix="${i}" value="${esc(p.mixes[i]||'')}"></label>`).join('')}</div>
-  <details class="card"><summary>Exercises available to the generator</summary>${pool}</details>`;
+  <details class="card"><summary>Exercises available to the generator</summary>${pool}</details>
+  <div class="card danger"><h2>Reset</h2>${S.askReset?`<p><b>This erases everything in the app:</b> ${nSets(S.db).toLocaleString('en-GB')} sets, your plans, your settings and the backup folder choice. It cannot be undone.</p>
+    <p>${S.changes?`<b>${S.changes} changes have not been backed up.</b> `:''}Backup files already saved on the phone are not deleted.</p>
+    <div class="two"><button data-act="resetno">Cancel</button><button class="del" data-act="resetyes">Erase everything</button></div>`
+    :'<button class="big del" data-act="reset">Reset all data</button>'}</div>`;
 }
 
 /* ---------- History ---------- */
@@ -1260,6 +1267,19 @@ async function finishWorkout(){
   await saveCopy();
 }
 
+/* ---------- start from zero ---------- */
+async function resetAll(){
+  clearTimeout(B.timer);
+  B.dir=null;B.perm='none';B.error='';B.asked=false;
+  await idbDo('readwrite',s=>s.delete('dir'));
+  S.db.close();S.db=emptyDb();
+  S.prefs=JSON.parse(JSON.stringify(PREFS));S.meta={};S.changes=0;S.backup=null;S.source='';
+  S.cur=null;S.sel=null;S.trainDate=null;S.planDate=null;S.askReset=false;S.histStale=true;
+  restEnd=0;tick();buildCatalog();
+  await persist();
+  S.msg={h:'All data erased.'};render();window.scrollTo(0,0);
+}
+
 /* ---------- rest timer ---------- */
 let audio=null,wake=null,restEnd=0,rang=false;
 function startRest(){
@@ -1301,7 +1321,7 @@ document.addEventListener('click',ev=>{
   if(S.tab==='train')keepAwake();
   if(a!=='step')S.msg=null;
   if(a==='tab'){
-    S.tab=b.dataset.v;S.trainDate=null;S.cur=null;S.sel=null;calTop=null;render();window.scrollTo(0,0);
+    S.tab=b.dataset.v;S.askReset=false;S.trainDate=null;S.cur=null;S.sel=null;calTop=null;render();window.scrollTo(0,0);
   }
   else if(a==='preset'){generate(date,parseMix(b.dataset.p));render()}
   else if(a==='gen'){generate(date,mixOf(date),true);render()}
@@ -1326,6 +1346,9 @@ document.addEventListener('click',ev=>{
     render();
   }
   else if(a==='finish')finishWorkout();
+  else if(a==='reset'){S.askReset=true;render();window.scrollTo(0,document.body.scrollHeight)}
+  else if(a==='resetno'){S.askReset=false;render()}
+  else if(a==='resetyes')resetAll();
   navSync();
 });
 document.addEventListener('input',ev=>{
