@@ -1516,7 +1516,7 @@ async function load(){
   S.SQL=await getSQL();
   const rec=await idbDo('readonly',s=>s.get('state'));
   if(rec){
-    S.db=new S.SQL.Database(rec.bytes);Object.assign(S.prefs,rec.prefs);
+    S.db=new S.SQL.Database(rec.bytes);Object.assign(S.prefs,rec.prefs);S.prefs.mixes=S.prefs.mixes.map(m=>m==="5L+2C+1S"?"4L+2C+2S":m);
     S.meta=rec.meta||{};S.changes=rec.changes||0;S.backup=rec.backup;S.source=rec.source||'';
   }else S.db=emptyDb();
   buildCatalog();
