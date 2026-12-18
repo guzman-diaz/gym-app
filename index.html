@@ -904,25 +904,14 @@ function exView(){
     if(p)h+=`<p class="mut small">Last time (${dayName(p[0])}): ${p[1].map(s=>`${kg(s[0])}×${s[1]}`).join(' · ')}</p>`;
     return h;
   }
+  if(S.exTab==='graph')return h+H.embed(e.id);
   const rows=e.id==null?[]:q(`select date,metric_weight,reps from training_log where exercise_id=? and not ${PENDING} order by date desc,_id`,[e.id]);
   const days=[];for(const [d,w,r] of rows){if(!days.length||days[days.length-1].d!==d)days.push({d,s:[]});days[days.length-1].s.push([w,r])}
   if(!days.length)return h+'<p class="mut">No history yet.</p>';
-  if(S.exTab==='history'){
-    h+=days.slice(0,S.histN).map(x=>`<div class="card"><h2>${dayName(x.d)} ${x.d.slice(0,4)}</h2><table class="log">${x.s.map((s,i)=>`<tr><td>${i+1}</td><td><b>${kg(s[0])}</b> <i>kg</i></td><td><b>${s[1]}</b> <i>reps</i></td></tr>`).join('')}</table></div>`).join('');
-    if(days.length>S.histN)h+='<button class="big" data-act="more">Show more</button>';
-    return h;
-  }
-  return h+graph(days.slice(0,30).reverse());
+  h+=days.slice(0,S.histN).map(x=>`<div class="card"><h2>${dayName(x.d)} ${x.d.slice(0,4)}</h2><table class="log">${x.s.map((s,i)=>`<tr><td>${i+1}</td><td><b>${kg(s[0])}</b> <i>kg</i></td><td><b>${s[1]}</b> <i>reps</i></td></tr>`).join('')}</table></div>`).join('');
+  if(days.length>S.histN)h+='<button class="big" data-act="more">Show more</button>';
+  return h;
 }
-function graph(days){
-  const byW=days.some(d=>d.s.some(s=>s[0]>0)),v=days.map(d=>Math.max(...d.s.map(s=>s[byW?0:1])));
-  const lo=Math.min(...v),hi=Math.max(...v),span=hi-lo||1;
-  const x=i=>30+(days.length>1?i*300/(days.length-1):150),y=n=>190-(n-lo)/span*150;
-  return `<div class="card chart"><h2>${byW?'Max weight (kg)':'Max reps'} per workout</h2><svg viewBox="0 0 360 230" fill="#8b96a8" font-size="12">
-  <polyline fill="none" stroke="#4ade80" stroke-width="3" points="${v.map((n,i)=>`${x(i)},${y(n)}`).join(' ')}"/>${v.map((n,i)=>`<circle cx="${x(i)}" cy="${y(n)}" r="4" fill="#4ade80"/>`).join('')}
-  <text x="8" y="24">${+hi.toFixed(2)}</text><text x="8" y="208">${+lo.toFixed(2)}</text><text x="30" y="224">${days[0].d}</text><text x="330" y="224" text-anchor="end">${days[days.length-1].d}</text></svg></div>`;
-}
-
 /* ---------- Settings ---------- */
 function settingsView(){
   const p=S.prefs;
@@ -1215,9 +1204,10 @@ function vPR(){
 }
 
 /* ---------- exercise detail ---------- */
-const D={id:null,m:null,per:'365'};
-function vDetail(){
-  const e=V.ex[D.id];if(!e)return '';
+const D={id:null,m:null,per:'365',emb:null};
+const render0=()=>window.render();
+function vDetail(id=D.id,embed=false){
+  const e=V.ex[id];if(!e||!e.sess.length)return embed?'<p class="mut">No history yet.</p>':'';
   const ms=metricsFor(e);if(!ms.includes(D.m))D.m=primary(e);
   const m=M[D.m],t=today();
   const all=e.sess.map(s=>({s,v:m.f(s)})).filter(x=>x.v!=null);
@@ -1238,7 +1228,7 @@ function vDetail(){
   }
   const recent=[...e.sess].reverse().slice(0,20).map(s=>`<div class="ex"><b>${dlabel(s.d)}</b> <span class="mut small">${ago(s.d)}</span><div class="sets">${setsStr(s.sets)}</div></div>`).join('');
   hooks.push(()=>lineChart('c-ex',pts,{zero:D.m==='vol'||D.m==='tot'||D.m==='sets'}));
-  return `<div class="back"><button data-a="close">← Back</button><h1 class="sp">${esc(e.name)}</h1></div>
+  return (embed?'':`<div class="back"><button data-a="close">← Back</button><h1 class="sp">${esc(e.name)}</h1></div>`)+`
   <div class="mut small">${esc(V.cats[e.cat]||'')} · ${e.sess.length} sessions · ${e.sets} sets · since ${dlabel(e.sess[0].d)}</div>
   <div class="scrollx" style="margin-top:8px">${ms.map(k=>`<button class="chip ${D.m===k?'on':''}" data-a="dm" data-v="${k}">${M[k].n}</button>`).join('')}</div>
   <div class="scrollx" style="margin-top:6px">${PERS.slice(1).map(([k,l])=>`<button class="chip ${D.per===k?'on':''}" data-a="dp" data-v="${k}">${l}</button>`).join('')}</div>
@@ -1250,6 +1240,13 @@ function vDetail(){
     <div class="kpi"><b>${pts.length}</b><span>Sessions in the period</span></div></div></div>
   ${rec}<div class="card"><h2>Latest sessions</h2>${recent}</div>`;
 }
+// the same detail, drawn inside the recording screen (Graph tab)
+function embed(id){
+  if(S.histStale!==false){load();S.histStale=false}
+  if(D.emb!==id){D.emb=id;D.m=null}
+  hooks.length=0;return vDetail(id,true);
+}
+function flush(){hooks.splice(0).forEach(h=>h())}
 function openEx(id){D.id=+id;D.m=null;history.pushState({ex:id},'');renderOv();$('#ov').scrollTop=0}
 function closeEx(){if(history.state&&history.state.ex!=null)history.back();else{D.id=null;renderOv()}}
 function renderOv(){
@@ -1281,15 +1278,15 @@ function click(t){
   else if(a==='day'){const idx=V.dayList.slice().reverse().findIndex(x=>x.date===v),o=V.open[v];V.open[v]=!(o!=null?o:(idx<2&&!V.hq));again()}
   else if(a==='ex')openEx(v);
   else if(a==='close')closeEx();
-  else if(a==='dm'){D.m=v;renderOv()}
-  else if(a==='dp'){D.per=v;renderOv()}
+  else if(a==='dm'){D.m=v;D.id==null?render0():renderOv()}
+  else if(a==='dp'){D.per=v;D.id==null?render0():renderOv()}
 }
 function input(t){
   if(t.id==='q'){V.q=t.value;render($('#app'))}
   else if(t.id==='hq'){V.hq=t.value;V.hmore=30;render($('#app'))}
 }
 function closeOv(){D.id=null;renderOv()}
-return {render,click,input,closeOv,isOpen:()=>D.id!=null,view:()=>V.view,setView:v=>{V.view=v}};
+return {embed,flush,render,click,input,closeOv,isOpen:()=>D.id!=null,view:()=>V.view,setView:v=>{V.view=v}};
 })();
 
 /* ---------- shell ---------- */
@@ -1317,6 +1314,7 @@ function render(){
     H.render(app);return;
   }
   app.innerHTML=msgs()+(S.tab==='plan'?planView():S.tab==='settings'?settingsView():S.cur?exView():trainView());
+  if(S.cur&&S.exTab==='graph')H.flush();
   const w=$('#calwrap');
   if(w){const c=w.querySelector('[data-cur]');w.scrollTop=calTop??(c?c.offsetTop-70:0)}
   if(openDetails&&app.querySelector('details'))app.querySelector('details').open=true;
