@@ -141,8 +141,13 @@ table.log b{font-size:22px}
 table.log i{font-style:normal;color:var(--mut);font-size:13px;display:inline-block;width:34px;text-align:left}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;z-index:30;background:#e8ecf2;color:#12151a;padding:10px 16px;border-radius:20px;white-space:nowrap;font-size:14px}
 
-select.add[data-next]{border:1px solid var(--acc);background-color:rgba(74,222,128,.12);color:var(--acc);font-weight:600}
-select.add[data-next] option{background:var(--card);color:var(--tx);font-weight:400}
+.savebar{display:grid;grid-template-columns:4fr 1fr;gap:10px}
+.nextlist{display:flex;flex-direction:column;gap:8px;margin:0 0 12px}
+.nextlist .chip{display:flex;justify-content:space-between;align-items:center;min-height:52px;font-size:17px;text-align:left;padding:0 16px;border:1px solid var(--acc);color:var(--acc);background:rgba(74,222,128,.12)}
+.nextlist .chip small{font-size:13px;opacity:.8}
+.nextlist .chip.done{border-color:#f59e0b;color:#f59e0b;background:rgba(245,158,11,.12)}
+.savebar .nxt.on{background:var(--acc);color:#0b1410}
+.savebar .nxt{border:1px solid var(--acc);background:rgba(74,222,128,.12);color:var(--acc);font-weight:600;font-size:17px}
 .card.danger{border:1px solid #f87171}
 .card.danger h2,.card.danger p{color:#f87171}
 .card.danger button.del{background:#b91c1c;color:#fff}
@@ -394,7 +399,7 @@ const GN={L:'Legs',C:'Core / trunk',S:'Shoulders / arms'},GO=['L','C','S'];
 const PENDING=`(is_pending_update=1 AND metric_weight=0 AND reps=0 AND duration_seconds=0)`;
 
 /* ---------- state ---------- */
-const PREFS={rest:30,auto:true,sound:true,vibrate:true,step:2.5,gap:10,noFloor:false,mixes:['5C+3S','5L+2C+1S','5S+3C'],disabled:[]};
+const PREFS={rest:30,auto:true,sound:true,vibrate:true,step:2.5,gap:10,noFloor:false,mixes:['5C+3S','4L+2C+2S','5S+3C'],disabled:[]};
 const S={
   SQL:null,db:null,ex:[],byKey:{},
   prefs:{...PREFS},meta:{},          // meta[date] = {mix,locked}
@@ -881,18 +886,22 @@ function previous(e){
   const d=q(`select max(date) from training_log where exercise_id=? and date<? and not ${PENDING}`,[e.id,today()])[0][0];
   return d?[d,q(`select metric_weight,reps from training_log where exercise_id=? and date=? and not ${PENDING} order by _id`,[e.id,d])]:null;
 }
+function saveRow(e,t){
+  const others=dayKeys(planDay()).filter(k=>k!==S.cur);
+  if(!others.length)return'<button class="big pri" data-act="save">SAVE</button>';
+  return `<div class="savebar"><button class="big pri" data-act="save">SAVE</button><button class="big nxt ${S.nextOpen?'on':''}" data-act="nextopen" aria-expanded="${!!S.nextOpen}">Next</button></div>`+
+    (S.nextOpen?`<div class="nextlist">${others.map(k=>{const n=setsOf(k,t).length;return `<button class="chip ${n?'done':''}" data-act="open" data-k="${esc(k)}"><span>${esc(S.byKey[k].label)}</span><small>${n?n+(n>1?' sets':' set'):'not started'}</small></button>`}).join('')}</div>`:'');
+}
 function exView(){
   const e=S.byKey[S.cur],t=today(),sets=setsOf(S.cur,t);
   let h=`<div class="row" style="margin:8px 0">${[['track','Track'],['history','History'],['graph','Graph']].map(([v,l])=>`<button class="chip sp ${S.exTab===v?'on':''}" data-act="extab" data-v="${v}">${l}</button>`).join('')}</div>`;
   if(S.exTab==='track'){
     const stepper=(f,title,val)=>`<h2>${title}</h2><div class="step"><button data-act="step" data-f="${f}" data-d="-1" aria-label="Less ${title}">−</button><input type="number" inputmode="decimal" min="0" step="any" id="in-${f}" data-f="${f}" value="${val}"><button data-act="step" data-f="${f}" data-d="1" aria-label="More ${title}">+</button></div>`;
     h+=stepper('w','Weight (kg)',kg(S.w))+stepper('r','Reps',S.r)+
-      (S.sel?'<div class="two"><button class="pri" data-act="save">UPDATE</button><button class="del" data-act="del">DELETE</button></div>':'<button class="big pri" data-act="save">SAVE</button>')+
+      (S.sel?'<div class="two"><button class="pri" data-act="save">UPDATE</button><button class="del" data-act="del">DELETE</button></div>':saveRow(e,t))+
       sets.map((s,i)=>setRow(i+1,s[1],s[2],s[0])).join('');
     const p=previous(e);
     if(p)h+=`<p class="mut small">Last time (${dayName(p[0])}): ${p[1].map(s=>`${kg(s[0])}×${s[1]}`).join(' · ')}</p>`;
-    const next=dayKeys(planDay()).filter(k=>k!==S.cur&&!setsOf(k,t).length);
-    if(sets.length&&next.length)h+=`<select class="add" data-next aria-label="Next exercise"><option value="">Next exercise…</option>${next.map(k=>`<option value="${esc(k)}">${esc(S.byKey[k].label)}</option>`).join('')}</select>`;
     return h;
   }
   const rows=e.id==null?[]:q(`select date,metric_weight,reps from training_log where exercise_id=? and not ${PENDING} order by date desc,_id`,[e.id]);
@@ -1318,7 +1327,7 @@ function openEx(k){
   loadEx(k);render();window.scrollTo(0,0);
 }
 function loadEx(k){
-  S.cur=k;S.exTab='track';S.sel=null;S.histN=20;
+  S.cur=k;S.exTab='track';S.sel=null;S.nextOpen=false;S.histN=20;
   const sets=setsOf(k,today()),p=previous(S.byKey[k]);
   const s=sets.length?sets[sets.length-1].slice(1):p?p[1][0]:[0,0];
   S.w=s[0];S.r=s[1];
@@ -1452,6 +1461,7 @@ document.addEventListener('click',ev=>{
   else if(a==='clearday'){if(confirm('Remove the exercises planned for this day?')){delete S.meta[date];setDay(date,[]);render()}}
   else if(a==='toplan'){S.tab='plan';S.planDate=today();calTop=null;render();window.scrollTo(0,0)}
   else if(a==='open')openEx(k);
+  else if(a==='nextopen'){S.nextOpen=!S.nextOpen;render()}
   else if(a==='back')history.go(-(history.state?.up||1));
   else if(a==='extab'){S.exTab=b.dataset.v;render()}
   else if(a==='more'){S.histN+=20;render()}
@@ -1480,7 +1490,6 @@ document.addEventListener('change',ev=>{
   const t=ev.target,d=t.dataset;
   if(t.id==='file'){const f=t.files[0];t.value='';if(f)importFile(f);return}
   if(t.matches('[data-train]')){S.trainDate=t.value;render();return}
-  if(t.matches('[data-next]')){if(t.value){openEx(t.value);navSync()}return}
   if(t.matches('[data-add]')){if(t.value){addEx(d.d8,t.value);render()}return}
   if(d.pref)S.prefs[d.pref]=t.type==='checkbox'?t.checked:Math.max(0,+t.value||0);
   else if(d.pool){const rest=S.prefs.disabled.filter(x=>x!==d.pool);S.prefs.disabled=t.checked?rest:[...rest,d.pool]}
