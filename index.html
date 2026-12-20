@@ -1256,11 +1256,11 @@ function timerClick(a,b){
     D.name=D.name.trim()||'Timer';
     const L=timers(),i=L.findIndex(x=>x.id===D.id);
     if(i<0)L.push(D);else L[i]=D;
-    S.tdraft=null;persist();
+    S.tdraft=null;changed();
   }
   else if(a==='t-del'){
     if(!confirm(`Delete “${D.name}”?`))return;
-    S.prefs.timers=timers().filter(x=>x.id!==D.id);S.tdraft=null;persist();
+    S.prefs.timers=timers().filter(x=>x.id!==D.id);S.tdraft=null;changed();
   }
   render();window.scrollTo(0,0);
 }
@@ -1893,7 +1893,14 @@ async function start(){
     }
     await load();
   }catch(e){S.db=null;S.fatal='The saved data could not be read, so nothing has been touched. Close the browser and open the app again. ('+esc(e.message||e)+')';render()}
-  if(location.protocol.startsWith('http')&&'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if(location.protocol.startsWith('http')&&'serviceWorker' in navigator){
+    const had=!!navigator.serviceWorker.controller;let reloading=false;
+    navigator.serviceWorker.addEventListener('controllerchange',()=>{
+      if(!had||reloading)return;
+      const go=()=>{if(R||S.tdraft)return setTimeout(go,30000);reloading=true;location.reload()};go();
+    });
+    navigator.serviceWorker.register('sw.js').catch(()=>{});
+  }
 }
 window.__app={S,B,G,importFile,writeFolder,copyBytes,q};
 start();
