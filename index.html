@@ -154,7 +154,7 @@ table.log i{font-style:normal;color:var(--mut);font-size:13px;display:inline-blo
 
 /* interval timer */
 h3{margin:0;font-size:19px}
-.tstrip{display:flex;height:12px;border-radius:6px;overflow:hidden;gap:1px;margin:8px 0;border:1px solid rgba(255,255,255,.3)}
+.tstrip{display:flex;height:10px;border-radius:6px;overflow:hidden;gap:1px;margin:8px 0;border:1px solid rgba(255,255,255,.3)}
 .tstrip i{display:block;min-width:2px}
 .tblk{display:grid;grid-template-columns:1fr auto 42px;gap:8px;align-items:center;margin:6px 0;padding-left:8px;border-left:5px solid}
 .tblk select{min-width:0}
@@ -169,7 +169,7 @@ h3{margin:0;font-size:19px}
 .rb{background:transparent;border:0;color:#fff;font-size:24px;min-width:48px;min-height:48px;padding:0}
 .rcnt{display:flex;justify-content:space-between;padding:4px 40px;font-size:min(11vw,52px);font-weight:700;line-height:1.1}
 .rlab{text-align:center;font-size:min(8.5vw,40px);font-weight:700;margin:2vh 0 0}
-.rdig{flex:1;display:flex;align-items:center;justify-content:center;font-size:min(52vw,40vh);font-weight:300;line-height:1;font-variant-numeric:tabular-nums;min-height:0}
+.rdig{flex:1;display:flex;align-items:center;justify-content:center;font-size:min(52vw,40vh);font-weight:300;line-height:1;font-family:'Roboto Condensed','Arial Narrow','Helvetica Neue Condensed',sans-serif-condensed,system-ui,sans-serif;font-variant-numeric:tabular-nums;min-height:0}
 .rdig.long{font-size:min(34vw,26vh)}
 .rpp{width:84px;height:84px;border-radius:50%;background:#fff;border:0;margin:0 auto 18px;padding:0;display:flex;align-items:center;justify-content:center;width:84px}
 .rpp svg{width:44px;height:44px;fill:#111}
@@ -187,6 +187,7 @@ h3{margin:0;font-size:19px}
 #run>.rbig{width:70%}
 
 .rdig{font-weight:700}
+.rdig{transform:scaleY(1.2)}
 .tcard .nm{display:flex;justify-content:space-between;align-items:baseline}
 .tcard .tt{font-variant-numeric:tabular-nums}
 .tcard .tstrip{margin:2px 14px 6px}
@@ -444,7 +445,7 @@ const TIMER_NOTE='interval-timer';
 const PENDING=`(is_pending_update=1 AND metric_weight=0 AND reps=0 AND duration_seconds=0)`;
 
 /* ---------- state ---------- */
-const PREFS={rest:30,auto:true,sound:true,vibrate:true,awake:true,tsound:true,tick:true,step:2.5,gap:10,noFloor:false,mixes:['5C+3S','4L+2C+2S','5S+3C'],disabled:[]};
+const PREFS={rest:30,auto:true,sound:true,vibrate:true,awake:true,tvib:true,tsound:true,tick:true,step:2.5,gap:10,noFloor:false,mixes:['5C+3S','4L+2C+2S','5S+3C'],disabled:[]};
 const S={
   SQL:null,db:null,ex:[],byKey:{},
   prefs:{...PREFS},meta:{},          // meta[date] = {mix,locked}
@@ -1004,7 +1005,7 @@ function settingsView(){
     <p class="mut small">Loading a backup replaces the data with the file’s, and also keeps any sets that exist only in the app.${S.source?' Last file loaded: '+esc(S.source)+'.':''}</p></div>
   ${ghCard()}
   <div class="card"><h2>Rest timer</h2>${num('rest','Seconds',5)}${ck('auto','Start when a set is saved')}${ck('sound','Beep')}${ck('vibrate','Vibrate')}</div>
-  <div class="card"><h2>Interval timer</h2>${ck('awake','Keep the screen on while it runs')}${ck('tsound','Sound (rising tones = harder, falling = easier)')}${ck('tick','Tick in the last 3 seconds')}</div>
+  <div class="card"><h2>Interval timer</h2>${ck('awake','Keep the screen on while it runs')}${ck('tsound','Sound (rising tones = harder, falling = easier)')}${ck('tick','Tick in the last 3 seconds')}${ck('tvib','Vibrate on each change')}</div>
   <div class="card"><h2>Training and planning</h2>${num('step','Weight step (kg)',0.25)}${num('gap','Days before repeating an exercise',1)}${ck('noFloor','Exclude floor exercises')}
    ${[0,1,2].map(i=>`<label class="field"><span>Quick mix ${i+1}</span><input type="text" data-mix="${i}" value="${esc(p.mixes[i]||'')}"></label>`).join('')}</div>
   <details class="card"><summary>Exercises available to the generator</summary>${pool}</details>
@@ -1020,9 +1021,9 @@ function settingsView(){
    Block kinds: warm, low, med, high, cool. Timers live in S.prefs.timers. */
 const TYPE={
   warm:{label:'Warm up',bg:'#000000',rank:0},
-  low:{label:'Low intensity',bg:'#2563eb',rank:1},
-  med:{label:'Medium intensity',bg:'#7c3aed',rank:2},
-  high:{label:'High intensity',bg:'#cc1111',rank:3},
+  low:{label:'Low intensity',bg:'#3b6ea5',rank:1},
+  med:{label:'Medium intensity',bg:'#6f5aa8',rank:2},
+  high:{label:'High intensity',bg:'#b5424a',rank:3},
   cool:{label:'Cool down',bg:'#000000',rank:0}
 };
 const TKINDS=Object.keys(TYPE);
@@ -1110,14 +1111,14 @@ const SCALE=[523.25,659.25,783.99,987.77]; // C5 E5 G5 B5
 const quiet=()=>!S.prefs.tsound||(R&&R.mute);
 // harder next block: four rising tones; easier: the same four falling; same level: one tone
 function cue(from,to){
-  if(S.prefs.vibrate&&navigator.vibrate)navigator.vibrate(to>from?[120,60,120]:to<from?[350]:[150]);
+  if(S.prefs.tvib&&navigator.vibrate)navigator.vibrate(to>from?[120,60,120]:to<from?[350]:[150]);
   if(quiet()||!ensureAudio())return;
   if(from==null||to===from)return tone(SCALE[2],0,.35);
   const seq=to>from?SCALE:[...SCALE].reverse();
   seq.forEach((f,i)=>tone(f,i*.14,.12));
 }
 function cueEnd(){
-  if(S.prefs.vibrate&&navigator.vibrate)navigator.vibrate([200,100,200,100,400]);
+  if(S.prefs.tvib&&navigator.vibrate)navigator.vibrate([200,100,200,100,400]);
   if(quiet()||!ensureAudio())return;
   SCALE.forEach((f,i)=>tone(f,i*.14,.12));tone(1046.5,.62,.7);
 }
