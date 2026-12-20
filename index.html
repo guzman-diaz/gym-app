@@ -151,6 +151,49 @@ table.log i{font-style:normal;color:var(--mut);font-size:13px;display:inline-blo
 .card.danger{border:1px solid #f87171}
 .card.danger h2,.card.danger p{color:#f87171}
 .card.danger button.del{background:#b91c1c;color:#fff}
+
+/* interval timer */
+h3{margin:0;font-size:19px}
+.tstrip{display:flex;height:12px;border-radius:6px;overflow:hidden;gap:1px;margin:8px 0;border:1px solid rgba(255,255,255,.3)}
+.tstrip i{display:block;min-width:2px}
+.tblk{display:grid;grid-template-columns:1fr auto 42px;gap:8px;align-items:center;margin:6px 0;padding-left:8px;border-left:5px solid}
+.tblk select{min-width:0}
+.tin{display:inline-flex;align-items:center;gap:6px}
+.tin input{width:84px;text-align:center}
+.tsec{width:38px;text-align:right}
+.field input[type=text]{width:170px}
+#run{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;color:#fff;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow:hidden;transition:background .25s}
+#run>*{width:100%;max-width:640px}
+.rtop{display:flex;align-items:center;gap:8px;padding:8px 12px}
+.rtop b{font-size:19px;text-align:center}
+.rb{background:transparent;border:0;color:#fff;font-size:24px;min-width:48px;min-height:48px;padding:0}
+.rcnt{display:flex;justify-content:space-between;padding:4px 40px;font-size:min(11vw,52px);font-weight:700;line-height:1.1}
+.rlab{text-align:center;font-size:min(8.5vw,40px);font-weight:700;margin:2vh 0 0}
+.rdig{flex:1;display:flex;align-items:center;justify-content:center;font-size:min(52vw,40vh);font-weight:300;line-height:1;font-variant-numeric:tabular-nums;min-height:0}
+.rdig.long{font-size:min(34vw,26vh)}
+.rpp{width:84px;height:84px;border-radius:50%;background:#fff;border:0;margin:0 auto 18px;padding:0;display:flex;align-items:center;justify-content:center;width:84px}
+.rpp svg{width:44px;height:44px;fill:#111}
+.rbar{height:5px;background:rgba(255,255,255,.25);margin:0 56px 16px;width:calc(100% - 112px)}
+.rbar i{display:block;height:100%;background:#fff}
+.rnav{display:flex;align-items:center;gap:4px;padding:0 8px}
+.rov{position:relative;flex:1}
+.rov .tstrip{height:14px;margin:0}
+.rov>i{position:absolute;left:0;top:0;bottom:0;background:rgba(0,0,0,.5);border-radius:7px 0 0 7px;pointer-events:none}
+.rrem{text-align:center;font-size:14px;opacity:.85;padding:8px 0 12px}
+.rnext{display:flex;align-items:baseline;gap:14px;padding:10px 20px 14px;font-size:min(7.5vw,34px)}
+.rnext small{font-size:.55em;opacity:.85}.rnext b{flex:1;font-weight:500}.rnext span{font-variant-numeric:tabular-nums}
+.rbig{margin:30px auto;width:70%;min-height:64px;font-size:20px;color:#111;background:#fff}
+#run>.rpp{width:84px}
+#run>.rbig{width:70%}
+
+.rdig{font-weight:700}
+.tcard .nm{display:flex;justify-content:space-between;align-items:baseline}
+.tcard .tt{font-variant-numeric:tabular-nums}
+.tcard .tstrip{margin:2px 14px 6px}
+.rdig.long{font-size:min(25vw,21vh)}
+.tcard{overflow:hidden}
+.tcard .tstrip{width:calc(100% - 28px)}
+.tcard .sm{white-space:normal}
 </style>
 </head>
 <body>
@@ -159,6 +202,7 @@ table.log i{font-style:normal;color:var(--mut);font-size:13px;display:inline-blo
 <div id="rest" hidden><div><b id="restT"></b><button data-act="rest15">+15 s</button><button data-act="reststop">✕</button></div></div>
 <nav id="tabs"></nav>
 <div id="ov" hidden></div>
+<div id="run" hidden></div>
 <input type="file" id="file" hidden>
 <script>
 // We are modularizing this manually because the current modularize setting in Emscripten has some issues:
@@ -396,10 +440,11 @@ const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','De
 const MONFULL=['January','February','March','April','May','June','July','August','September','October','November','December'];
 const dayName=s=>{const d=mk(s);return `${DOW[(d.getDay()+6)%7]} ${d.getDate()} ${MON[d.getMonth()]}`};
 const GN={L:'Legs',C:'Core / trunk',S:'Shoulders / arms'},GO=['L','C','S'];
+const TIMER_NOTE='interval-timer';
 const PENDING=`(is_pending_update=1 AND metric_weight=0 AND reps=0 AND duration_seconds=0)`;
 
 /* ---------- state ---------- */
-const PREFS={rest:30,auto:true,sound:true,vibrate:true,step:2.5,gap:10,noFloor:false,mixes:['5C+3S','4L+2C+2S','5S+3C'],disabled:[]};
+const PREFS={rest:30,auto:true,sound:true,vibrate:true,awake:true,tsound:true,tick:true,step:2.5,gap:10,noFloor:false,mixes:['5C+3S','4L+2C+2S','5S+3C'],disabled:[]};
 const S={
   SQL:null,db:null,ex:[],byKey:{},
   prefs:{...PREFS},meta:{},          // meta[date] = {mix,locked}
@@ -433,13 +478,13 @@ function emptyDb(){const db=new S.SQL.Database();db.exec(SCHEMA);return db}
 
 /* ---------- exercises ---------- */
 function buildCatalog(){
-  const fn={},names={};
-  for(const [id,name] of q('select _id,name from exercise')){fn[norm(name)]={id,name};names[id]=name}
+  const fn={},names={},tm={};
+  for(const [id,name,notes] of q('select _id,name,notes from exercise')){fn[norm(name)]={id,name};names[id]=name;tm[id]=notes===TIMER_NOTE}
   S.ex=EXERCISES.map(e=>{const f=fn[norm(e.name)]||(ALIASES[e.name]&&fn[norm(ALIASES[e.name])]);return {...e,k:e.name,id:f?f.id:null,label:f?f.name:e.name}});
   S.byKey={};S.byId={};
   for(const e of S.ex){S.byKey[e.k]=e;if(e.id!=null)S.byId[e.id]=e}
   // exercises present in the data but not in the spreadsheet
-  for(const [id,name] of Object.entries(names))if(!S.byId[id])S.byKey['#'+id]=S.byId[id]={k:'#'+id,id:+id,label:name,g:null};
+  for(const [id,name] of Object.entries(names))if(!S.byId[id])S.byKey['#'+id]=S.byId[id]={k:'#'+id,id:+id,label:name,g:null,tm:tm[id]};
 }
 function ensureId(e){
   if(e.id!=null)return e.id;
@@ -452,7 +497,7 @@ function ensureId(e){
 function dayKeys(date){
   const real=date<today()?` and not ${PENDING}`:'';
   return [...new Set(q(`select exercise_id from training_log where date=?${real} order by _id`,[date]).map(r=>r[0]))]
-    .map(id=>S.byId[id]).filter(Boolean).map(e=>e.k);
+    .map(id=>S.byId[id]).filter(e=>e&&!e.tm).map(e=>e.k); // interval-timer workouts only live in History
 }
 const setsOf=(k,date)=>{const e=S.byKey[k];return e.id==null?[]:q(`select _id,metric_weight,reps from training_log where exercise_id=? and date=? and not ${PENDING} order by _id`,[e.id,date])};
 function setDay(date,keys){
@@ -933,6 +978,7 @@ function settingsView(){
     <p class="mut small">Loading a backup replaces the data with the file’s, and also keeps any sets that exist only in the app.${S.source?' Last file loaded: '+esc(S.source)+'.':''}</p></div>
   ${ghCard()}
   <div class="card"><h2>Rest timer</h2>${num('rest','Seconds',5)}${ck('auto','Start when a set is saved')}${ck('sound','Beep')}${ck('vibrate','Vibrate')}</div>
+  <div class="card"><h2>Interval timer</h2>${ck('awake','Keep the screen on while it runs')}${ck('tsound','Sound (rising tones = harder, falling = easier)')}${ck('tick','Tick in the last 3 seconds')}</div>
   <div class="card"><h2>Training and planning</h2>${num('step','Weight step (kg)',0.25)}${num('gap','Days before repeating an exercise',1)}${ck('noFloor','Exclude floor exercises')}
    ${[0,1,2].map(i=>`<label class="field"><span>Quick mix ${i+1}</span><input type="text" data-mix="${i}" value="${esc(p.mixes[i]||'')}"></label>`).join('')}</div>
   <details class="card"><summary>Exercises available to the generator</summary>${pool}</details>
@@ -941,6 +987,257 @@ function settingsView(){
     <div class="two"><button data-act="resetno">Cancel</button><button class="del" data-act="resetyes">Erase everything</button></div>`
     :'<button class="big del" data-act="reset">Reset all data</button>'}</div>`;
 }
+
+/* ---------- Interval timer (Tabata / HIIT) ----------
+   A timer is a script: warm up, then groups ("repeat these blocks N times"), then cool down.
+     {id, name, warm:sec, groups:[{n, blocks:[{k, s}]}], cool:sec}
+   Block kinds: warm, low, med, high, cool. Timers live in S.prefs.timers. */
+const TYPE={
+  warm:{label:'Warm up',bg:'#000000',rank:0},
+  low:{label:'Low intensity',bg:'#2563eb',rank:1},
+  med:{label:'Medium intensity',bg:'#7c3aed',rank:2},
+  high:{label:'High intensity',bg:'#cc1111',rank:3},
+  cool:{label:'Cool down',bg:'#000000',rank:0}
+};
+const TKINDS=Object.keys(TYPE);
+const fmt=s=>`${Math.floor(s/60)}:${pad(s%60)}`;
+const uid=()=>'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+const defaultTimers=()=>[
+  {id:uid(),name:'Tabata',warm:60,groups:[{n:8,blocks:[{k:'high',s:20},{k:'low',s:10}]}],cool:60},
+  {id:uid(),name:'HIIT 3 levels',warm:120,groups:[{n:4,blocks:[{k:'low',s:40},{k:'med',s:30},{k:'high',s:20}]}],cool:120}
+];
+const timers=()=>S.prefs.timers||(S.prefs.timers=defaultTimers());
+
+function flatten(t){
+  const P=[];
+  if(t.warm>0)P.push({k:'warm',s:t.warm});
+  t.groups.forEach((g,gi)=>{for(let r=1;r<=g.n;r++)for(const b of g.blocks)P.push({k:b.k,s:b.s,g:gi,gn:t.groups.length,r,rn:g.n})});
+  if(t.cool>0)P.push({k:'cool',s:t.cool});
+  return P.filter(p=>p.s>0);
+}
+const totalOf=t=>flatten(t).reduce((a,p)=>a+p.s,0);
+function summary(t){
+  const parts=[];
+  if(t.warm>0)parts.push(`Warm ${fmt(t.warm)}`);
+  for(const g of t.groups)parts.push(`${g.n}× (${g.blocks.map(b=>`${TYPE[b.k].label.split(' ')[0]} ${b.s}s`).join(' + ')})`);
+  if(t.cool>0)parts.push(`Cool ${fmt(t.cool)}`);
+  return parts.join(' · ');
+}
+const strip=(P,cls='')=>`<div class="tstrip ${cls}">${P.map(p=>`<i style="flex:${p.s};background:${TYPE[p.k].bg}"></i>`).join('')}</div>`;
+
+/* ---------- list and editor (Timer tab) ---------- */
+function timerView(){
+  if(S.tdraft)return timerEditor();
+  const L=timers(),edit=S.tsub==='edit';
+  let h=`<div class="row" style="margin:8px 0">${[['run','Timers'],['edit','Create / edit']].map(([v,l])=>`<button class="chip sp ${(edit?'edit':'run')===v?'on':''}" data-act="t-sub" data-v="${v}">${l}</button>`).join('')}</div>`;
+  h+=L.map(t=>`<button class="excard tcard" data-act="${edit?'t-edit':'t-start'}" data-id="${t.id}"><span class="nm">${esc(t.name)}<b class="tt">${fmt(totalOf(t))}</b></span>${strip(flatten(t))}<span class="sm">${esc(summary(t))}${edit?' · tap to edit':''}</span></button>`).join('');
+  if(edit)h+=`<button class="big" data-act="t-new">+ New timer</button>`;
+  else if(L.length)h+='<p class="mut small">Tap a timer to start it.</p>';
+  if(!L.length)h+='<p class="mut">No timers yet. Open “Create / edit” to make one.</p>';
+  return h;
+}
+function timerEditor(){
+  const d=S.tdraft,P=flatten(d);
+  const secs=(k,v,extra='')=>`<input type="number" inputmode="numeric" min="0" step="5" data-t="${k}" ${extra} value="${v}"><span class="mut small tsec">${fmt(v)}</span>`;
+  let h=`<div class="card"><label class="field"><span>Name</span><input type="text" data-t="name" value="${esc(d.name)}"></label>
+    <label class="field"><span>Warm up (s) · 0 = none</span><span class="tin">${secs('warm',d.warm)}</span></label></div>`;
+  d.groups.forEach((g,gi)=>{
+    h+=`<div class="card"><div class="row"><h2 class="sp">Block group ${gi+1}</h2>${d.groups.length>1?`<button class="ic" data-act="t-rmg" data-g="${gi}" aria-label="Remove group">${ICON.x}</button>`:''}</div>
+      <label class="field"><span>Repeat ×</span><input type="number" inputmode="numeric" min="1" data-t="gn" data-g="${gi}" value="${g.n}"></label>`;
+    g.blocks.forEach((b,bi)=>{
+      h+=`<div class="tblk" style="border-left-color:${TYPE[b.k].bg==='#000000'?'#6b7280':TYPE[b.k].bg}"><select data-t="bk" data-g="${gi}" data-b="${bi}">${TKINDS.map(k=>`<option value="${k}" ${k===b.k?'selected':''}>${TYPE[k].label}</option>`).join('')}</select>
+        <span class="tin">${secs('bs',b.s,`data-g="${gi}" data-b="${bi}"`)}</span>
+        ${g.blocks.length>1?`<button class="ic" data-act="t-rmb" data-g="${gi}" data-b="${bi}" aria-label="Remove block">${ICON.x}</button>`:'<span class="ic"></span>'}</div>`;
+    });
+    h+=`<button class="chip" data-act="t-addb" data-g="${gi}">+ Add block</button></div>`;
+  });
+  h+=`<button class="big" style="min-height:48px;font-size:16px" data-act="t-addg">+ Add block group</button>
+    <div class="card"><label class="field"><span>Cool down (s) · 0 = none</span><span class="tin">${secs('cool',d.cool)}</span></label></div>
+    <div class="card">${strip(P)}<p class="small" style="margin:8px 0 0">Total <b>${fmt(P.reduce((a,p)=>a+p.s,0))}</b> · ${P.length} phases</p></div>
+    <button class="big pri" data-act="t-save">Save timer</button>
+    <div class="two"><button data-act="t-cancel">Cancel</button>${S.tnew?'<span></span>':'<button class="del" data-act="t-del">Delete</button>'}</div>`;
+  return h;
+}
+function timerInput(el){
+  const d=S.tdraft;if(!d)return;
+  const k=el.dataset.t,g=+el.dataset.g,b=+el.dataset.b,v=el.value,n=Math.max(0,Math.round(+v||0));
+  if(k==='name'){d.name=v;return}
+  if(k==='warm')d.warm=n;else if(k==='cool')d.cool=n;
+  else if(k==='gn')d.groups[g].n=Math.max(1,n);
+  else if(k==='bk')d.groups[g].blocks[b].k=v;
+  else if(k==='bs')d.groups[g].blocks[b].s=n;
+  render();
+}
+
+/* ---------- sound and screen ---------- */
+function ensureAudio(){
+  try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume()}catch(e){}
+  return audio;
+}
+function tone(f,at,dur,vol=.5){
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+at;
+  o.type='sine';o.frequency.value=f;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.01);g.gain.setValueAtTime(vol,t+dur-.03);g.gain.linearRampToValueAtTime(0,t+dur);
+  o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+dur+.02);
+}
+const SCALE=[523.25,659.25,783.99,987.77]; // C5 E5 G5 B5
+const quiet=()=>!S.prefs.tsound||(R&&R.mute);
+// harder next block: four rising tones; easier: the same four falling; same level: one tone
+function cue(from,to){
+  if(S.prefs.vibrate&&navigator.vibrate)navigator.vibrate(to>from?[120,60,120]:to<from?[350]:[150]);
+  if(quiet()||!ensureAudio())return;
+  if(from==null||to===from)return tone(SCALE[2],0,.35);
+  const seq=to>from?SCALE:[...SCALE].reverse();
+  seq.forEach((f,i)=>tone(f,i*.14,.12));
+}
+function cueEnd(){
+  if(S.prefs.vibrate&&navigator.vibrate)navigator.vibrate([200,100,200,100,400]);
+  if(quiet()||!ensureAudio())return;
+  SCALE.forEach((f,i)=>tone(f,i*.14,.12));tone(1046.5,.62,.7);
+}
+function cueTick(){if(!quiet()&&S.prefs.tick&&ensureAudio())tone(660,0,.08,.35)}
+
+let twake=null;
+async function timerAwake(on){
+  try{
+    if(on&&S.prefs.awake){if(!twake||twake.released)twake=await navigator.wakeLock.request('screen')}
+    else if(twake){const w=twake;twake=null;await w.release()}
+  }catch(e){}
+}
+
+/* ---------- running ---------- */
+let R=null; // {t,P,i,end,left,paused,done,mute,tick,total}
+const rank=p=>TYPE[p.k].rank;
+function runStart(id){
+  const t=timers().find(x=>x.id===id);if(!t)return;
+  const P=flatten(t);if(!P.length)return;
+  ensureAudio();
+  R={t,P,i:0,end:Date.now()+P[0].s*1000,left:0,paused:false,done:false,mute:false,tick:-1,total:P.reduce((a,p)=>a+p.s,0)};
+  cue(null,rank(P[0]));timerAwake(true);runDraw();
+}
+// a finished (or stopped) workout goes to History as a timed exercise named after the timer
+function elapsedSec(){
+  if(R.done)return R.total;
+  const p=R.P[R.i];
+  return Math.round((R.P.slice(0,R.i).reduce((a,x)=>a+x.s,0)*1000+p.s*1000-Math.max(0,R.paused?R.left:R.end-Date.now()))/1000);
+}
+function logRun(sec){
+  if(sec<10||R.logId)return;
+  const name=R.t.name;
+  let r=q('select _id from exercise where name=? and notes=?',[name,TIMER_NOTE])[0];
+  if(!r){
+    S.db.run('insert into exercise(name,category_id,exercise_type_id,notes,weight_unit_id,is_favourite) values(?,9,5,?,0,0)',[name,TIMER_NOTE]);
+    r=q('select last_insert_rowid()')[0];buildCatalog();
+  }
+  S.db.run('insert into training_log(exercise_id,date,metric_weight,reps,unit,duration_seconds,is_pending_update) values(?,?,0,0,0,?,0)',[r[0],today(),sec]);
+  R.logId=q('select last_insert_rowid()')[0][0];R.logged=sec;changed();
+}
+function runExit(){R=null;timerAwake(false);const el=$('#run');el.hidden=true;el.innerHTML='';document.body.style.overflow=''}
+// move to phase j; "natural" keeps the schedule exact, a manual skip restarts the clock
+function runGo(j,natural){
+  const from=R.P[R.i],now=Date.now();
+  if(j>=R.P.length){R.done=true;R.paused=true;cueEnd();logRun(R.total);return runDraw()}
+  R.i=Math.max(0,j);R.tick=-1;
+  R.end=(natural?R.end:now)+R.P[R.i].s*1000;
+  if(R.paused)R.left=R.end-now;
+  cue(rank(from),rank(R.P[R.i]));runDraw();
+}
+function runTick(){
+  if(!R||R.paused||R.done)return;
+  let now=Date.now();
+  if(now>=R.end){
+    // a throttled tab may have missed several phases: catch up, one cue only
+    let j=R.i,end=R.end;
+    while(now>=end&&j<R.P.length){j++;if(j<R.P.length)end+=R.P[j].s*1000}
+    if(j>=R.P.length)return runGo(R.P.length,true);
+    R.end=end-R.P[j].s*1000;return runGo(j,true);
+  }
+  const sec=Math.ceil((R.end-now)/1000);
+  if(sec<=3&&R.tick!==sec&&R.P[R.i].s>3){R.tick=sec;cueTick()}
+  runLive();
+}
+function runLive(){
+  const p=R.P[R.i],left=Math.max(0,R.paused?R.left:R.end-Date.now()),sec=Math.ceil(left/1000);
+  const before=R.P.slice(0,R.i).reduce((a,x)=>a+x.s,0)*1000,el=before+p.s*1000-left;
+  const set=(id,f)=>{const e=document.getElementById(id);if(e)f(e)};
+  set('run-t',e=>{const s=sec>=60?fmt(sec):pad(sec);if(e.textContent!==s){e.textContent=s;e.classList.toggle('long',sec>=60)}});
+  set('run-pb',e=>e.style.width=(100-left/(p.s*10))+'%');
+  set('run-ovf',e=>e.style.width=(el/(R.total*10))+'%');
+  set('run-rem',e=>e.textContent=`${fmt(Math.ceil((R.total*1000-el)/1000))} left · ${fmt(Math.floor(el/1000))} done`);
+}
+const PLAY='<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',PAUSE='<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
+function runDraw(){
+  const el=$('#run');el.hidden=false;document.body.style.overflow='hidden';
+  const top=`<div class="rtop"><button class="rb" data-act="t-exit" aria-label="Close">✕</button><b class="sp">${esc(R.t.name)}</b><button class="rb" data-act="t-mute" aria-label="Sound">${R.mute?'🔇':'🔊'}</button></div>`;
+  if(R.done){
+    el.style.background='#14532d';
+    el.innerHTML=top+`<div class="rlab" style="margin-top:20vh">Done ✓</div><div class="rrem">${fmt(R.total)} · ${R.P.length} phases${R.logId?' · saved to History ✓':''}</div>${R.logId?'<button class="rb" style="margin:0 auto;width:auto;font-size:15px;text-decoration:underline" data-act="t-undo">Undo</button>':''}<button class="rbig" data-act="t-exit">Close</button>`;
+    return;
+  }
+  const p=R.P[R.i],nx=R.P[R.i+1];
+  el.style.background=TYPE[p.k].bg;
+  el.innerHTML=top+
+    `<div class="rcnt"><span>${p.g!=null&&p.gn>1?`Group ${p.g+1}/${p.gn}`:''}</span><span>${p.r?`${p.r}/${p.rn}`:''}</span></div>
+    <div class="rlab">${TYPE[p.k].label}</div>
+    <div class="rdig" id="run-t"></div>
+    <button class="rpp" data-act="t-pp" aria-label="${R.paused?'Resume':'Pause'}">${R.paused?PLAY:PAUSE}</button>
+    <div class="rbar"><i id="run-pb"></i></div>
+    <div class="rnav"><button class="rb" data-act="t-prev" aria-label="Previous phase">⏮</button>
+      <div class="rov">${strip(R.P)}<i id="run-ovf"></i></div>
+      <button class="rb" data-act="t-next" aria-label="Next phase">⏭</button></div>
+    <div class="rrem" id="run-rem"></div>
+    <div class="rnext" style="background:${nx?TYPE[nx.k].bg:'#14532d'}"><small>${nx?'Next':'Last phase'}</small><b>${nx?TYPE[nx.k].label:'Finish'}</b>${nx?`<span>${fmt(nx.s)}</span>`:''}</div>`;
+  document.getElementById('run-t').classList.toggle('long',false);
+  runLive();
+}
+function runPause(){
+  if(!R||R.done)return;
+  if(R.paused){R.end=Date.now()+R.left;R.paused=false;ensureAudio();timerAwake(true)}
+  else{R.left=R.end-Date.now();R.paused=true}
+  runDraw();
+}
+
+function timerClick(a,b){
+  const d=b.dataset,D=S.tdraft;
+  if(a==='t-start')return runStart(d.id);
+  if(a==='t-exit'){
+    if(R&&!R.done){
+      if(!confirm('Stop this workout?'))return;
+      const s=elapsedSec();
+      if(s>=30&&confirm(`Save the ${fmt(s)} done so far to History?`))logRun(s);
+    }
+    return runExit();
+  }
+  if(a==='t-undo'){S.db.run('delete from training_log where _id=?',[R.logId]);R.logId=null;changed();return runDraw()}
+  if(a==='t-pp')return runPause();
+  if(a==='t-mute'){R.mute=!R.mute;return runDraw()}
+  if(a==='t-next')return runGo(R.i+1,false);
+  if(a==='t-prev'){ // first tap restarts the phase, a quick second one goes back
+    const spent=R.P[R.i].s*1000-(R.paused?R.left:R.end-Date.now());
+    return runGo(spent>2500||!R.i?R.i:R.i-1,false);
+  }
+  if(a==='t-sub')S.tsub=d.v;
+  else if(a==='t-new'){S.tnew=true;S.tdraft={id:uid(),name:'New timer',warm:60,groups:[{n:8,blocks:[{k:'high',s:20},{k:'low',s:10}]}],cool:60}}
+  else if(a==='t-edit'){S.tnew=false;S.tdraft=JSON.parse(JSON.stringify(timers().find(x=>x.id===d.id)))}
+  else if(a==='t-cancel')S.tdraft=null;
+  else if(a==='t-addg')D.groups.push({n:4,blocks:[{k:'high',s:30},{k:'low',s:30}]});
+  else if(a==='t-rmg')D.groups.splice(+d.g,1);
+  else if(a==='t-addb')D.groups[+d.g].blocks.push({k:'high',s:20});
+  else if(a==='t-rmb')D.groups[+d.g].blocks.splice(+d.b,1);
+  else if(a==='t-save'){
+    if(!flatten(D).length){alert('The timer has no time in it.');return}
+    D.name=D.name.trim()||'Timer';
+    const L=timers(),i=L.findIndex(x=>x.id===D.id);
+    if(i<0)L.push(D);else L[i]=D;
+    S.tdraft=null;persist();
+  }
+  else if(a==='t-del'){
+    if(!confirm(`Delete “${D.name}”?`))return;
+    S.prefs.timers=timers().filter(x=>x.id!==D.id);S.tdraft=null;persist();
+  }
+  render();window.scrollTo(0,0);
+}
+setInterval(()=>{if(R)runTick()},100);
 
 /* ---------- History ---------- */
 const H=(()=>{
@@ -959,7 +1256,7 @@ function load(){
     const cats={};for(const [id,n] of qall(db,'select _id,name from Category'))cats[id]=n;
     const ex={};
     for(const [id,n,c,t] of qall(db,'select _id,name,category_id,exercise_type_id from exercise'))
-      ex[id]={id,name:n,cat:c,type:t,sess:[],sets:0,hasW:false};
+      ex[id]={id,name:n,cat:c,type:t,sess:[],sets:0,hasW:false,hasT:false};
     const days={},cur={};   // cur: "exid|date" -> session
     // rows with real data only (FitNotes also stores empty "pending" placeholders)
     for(const [id,date,w,r,pr,sec] of qall(db,`select exercise_id,date,metric_weight,reps,is_personal_record,duration_seconds
@@ -969,7 +1266,7 @@ function load(){
       let s=cur[key];
       if(!s){s=cur[key]={date,d,sets:[]};e.sess.push(s)}
       s.sets.push({w,r,pr:pr===1,t:sec});
-      e.sets++;if(w>0)e.hasW=true;
+      e.sets++;if(w>0)e.hasW=true;if(sec>0&&!r)e.hasT=true;
       const dy=days[date]||(days[date]={date,d,ids:[],n:0,vol:0,reps:0,idset:new Set()});
       if(!dy.idset.has(id)){dy.idset.add(id);dy.ids.push(id)}
       dy.n++;dy.vol+=w*r;dy.reps+=r;
@@ -986,11 +1283,12 @@ const M={
   vol:{n:'Volume',u:'kg',f:s=>{const v=s.sets.reduce((a,x)=>a+x.w*x.r,0);return v>0?v:null}},
   best:{n:'Best set',u:'reps',f:s=>{const m=Math.max(...s.sets.map(x=>x.r));return m>0?m:null}},
   tot:{n:'Total reps',u:'reps',f:s=>{const v=s.sets.reduce((a,x)=>a+x.r,0);return v>0?v:null}},
+  time:{n:'Time',u:'min',f:s=>{const v=s.sets.reduce((a,x)=>a+x.t,0)/60;return v>0?v:null}},
   sets:{n:'Sets',u:'',f:s=>s.sets.length}
 };
-const metricsFor=e=>e.hasW?['e1rm','top','vol','tot']:['best','tot','sets'];
-const primary=e=>e.hasW?'e1rm':'best';
-const setStr=x=>x.w>0?`${fmt(x.w)}×${x.r}`:(x.r>0?`${x.r}`:(x.t?`${x.t}s`:'0'));
+const metricsFor=e=>e.hasW?['e1rm','top','vol','tot']:e.hasT?['time','sets']:['best','tot','sets'];
+const primary=e=>e.hasW?'e1rm':e.hasT?'time':'best';
+const setStr=x=>x.w>0?`${fmt(x.w)}×${x.r}`:(x.r>0?`${x.r}`:(x.t?`${Math.floor(x.t/60)}:${String(x.t%60).padStart(2,'0')}`:'0'));
 // group consecutive identical sets: "45×8 ×3"
 function setsStr(sets){
   const out=[];
@@ -1290,7 +1588,7 @@ return {embed,flush,render,click,input,closeOv,isOpen:()=>D.id!=null,view:()=>V.
 })();
 
 /* ---------- shell ---------- */
-const TABS=[['train','◉','Train'],['plan','▦','Plan'],['hist','◔','History'],['settings','⚙','Settings']];
+const TABS=[['train','◉','Train'],['plan','▦','Plan'],['timer','◷','Timer'],['hist','◔','History'],['settings','⚙','Settings']];
 function renderTop(){
   if(!S.db)return;
   let status;
@@ -1313,12 +1611,39 @@ function render(){
     if(S.msg){S.msg=null}
     H.render(app);return;
   }
-  app.innerHTML=msgs()+(S.tab==='plan'?planView():S.tab==='settings'?settingsView():S.cur?exView():trainView());
+  app.innerHTML=msgs()+(S.tab==='plan'?planView():S.tab==='timer'?timerView():S.tab==='settings'?settingsView():S.cur?exView():trainView());
   if(S.cur&&S.exTab==='graph')H.flush();
   const w=$('#calwrap');
   if(w){const c=w.querySelector('[data-cur]');w.scrollTop=calTop??(c?c.offsetTop-70:0)}
   if(openDetails&&app.querySelector('details'))app.querySelector('details').open=true;
 }
+
+function gotoTab(v){
+  S.tab=v;S.askReset=false;S.trainDate=null;S.cur=null;S.sel=null;S.tdraft=null;S.tsub='run';calTop=null;render();window.scrollTo(0,0);
+}
+/* ---------- swipe left / right between the main tabs ---------- */
+let sw=null;
+document.addEventListener('touchstart',e=>{
+  sw=null;
+  if(!S.db||R||S.tdraft||H.isOpen()||e.touches.length!==1)return;
+  const t=e.touches[0];
+  if(t.clientX<28||t.clientX>innerWidth-28)return; // the browser's own back gesture lives at the edges
+  if(e.target.closest('input,select,textarea,svg,.chart,.heat,.scrollx'))return;
+  sw={x:t.clientX,y:t.clientY,t:Date.now()};
+},{passive:true});
+document.addEventListener('touchend',e=>{
+  if(!sw)return;
+  const t=e.changedTouches[0],dx=t.clientX-sw.x,dy=t.clientY-sw.y,fast=Date.now()-sw.t<800;sw=null;
+  if(!fast||Math.abs(dx)<70||Math.abs(dx)<Math.abs(dy)*1.8)return;
+  const sub=S.tab==='train'&&S.cur; // inside an exercise the swipe moves Track / History / Graph
+  const ORDER=sub?['track','history','graph']:TABS.map(x=>x[0]),cur=sub?S.exTab:S.tab;
+  const j=ORDER.indexOf(cur)+(dx<0?1:-1);
+  if(j<0||j>=ORDER.length)return;
+  if(history.state?.base)history.pushState({nav:navNow(),up:sub?1:0},'');
+  if(sub){S.exTab=ORDER[j];render()}else gotoTab(ORDER[j]);
+  navSync();
+  $('#app').animate([{transform:`translateX(${dx<0?40:-40}px)`,opacity:.2},{transform:'none',opacity:1}],{duration:180,easing:'ease-out'});
+},{passive:true});
 
 /* ---------- sets ---------- */
 function openEx(k){
@@ -1432,6 +1757,7 @@ document.addEventListener('click',ev=>{
   const b=ev.target.closest('[data-act]');if(!b)return;
   const a=b.dataset.act,k=b.dataset.k,date=b.dataset.d8;
   if(a==='reststop'){restEnd=0;return tick()}
+  if(a.startsWith('t-'))return timerClick(a,b);
   if(a==='rest15'){restEnd=Math.max(restEnd,Date.now())+15000;rang=false;return tick()}
   if(a!=='save-copy'&&a!=='folder'&&a!=='nofolder')askPermission();
   if(a==='load')return $('#file').click();
@@ -1445,9 +1771,7 @@ document.addEventListener('click',ev=>{
   if(a==='gh-off')return void ghDisconnect();
   if(S.tab==='train')keepAwake();
   if(a!=='step')S.msg=null;
-  if(a==='tab'){
-    S.tab=b.dataset.v;S.askReset=false;S.trainDate=null;S.cur=null;S.sel=null;calTop=null;render();window.scrollTo(0,0);
-  }
+  if(a==='tab')gotoTab(b.dataset.v);
   else if(a==='preset'){generate(date,parseMix(b.dataset.p));render()}
   else if(a==='gen'){generate(date,mixOf(date),true);render()}
   else if(a==='regen'){generate(date,mixOf(date));render()}
@@ -1481,12 +1805,14 @@ document.addEventListener('input',ev=>{
   const t=ev.target;
   if(t.id==='q'||t.id==='hq')return H.input(t);
   if(t.dataset.gh){G.form[t.dataset.gh]=t.value;return}
+  if(t.dataset.t)return;
   const f=t.dataset.f;if(f)S[f]=Math.max(0,f==='r'?Math.round(+t.value||0):+t.value||0);
 });
 document.addEventListener('focusin',ev=>{if(ev.target.dataset.f)ev.target.select()});
 document.addEventListener('change',ev=>{
   const t=ev.target,d=t.dataset;
   if(t.id==='file'){const f=t.files[0];t.value='';if(f)importFile(f);return}
+  if(d.t)return timerInput(t);
   if(t.matches('[data-train]')){S.trainDate=t.value;render();return}
   if(t.matches('[data-add]')){if(t.value){addEx(d.d8,t.value);render()}return}
   if(d.pref)S.prefs[d.pref]=t.type==='checkbox'?t.checked:Math.max(0,+t.value||0);
@@ -1497,6 +1823,7 @@ document.addEventListener('change',ev=>{
 });
 window.addEventListener('popstate',ev=>{
   if(!S.db)return;
+  if(R){history.pushState(history.state,'');toast('Use ✕ to leave the timer');return}
   if(H.isOpen())H.closeOv();
   else if(ev.state?.nav)navRestore(ev.state.nav);
   else if(ev.state?.base)toast('Press back again to exit');
@@ -1506,7 +1833,7 @@ window.addEventListener('pagehide',()=>{if(B.dir&&S.changes)writeFolder()});
 document.addEventListener('visibilitychange',()=>{
   if(!S.db)return;
   if(document.hidden){if(B.dir&&S.changes){clearTimeout(B.timer);writeFolder()}}
-  else{if(!S.cur&&S.tab!=='hist')render();tick()} // the date may have changed
+  else{if(R){timerAwake(true);runTick()}else if(!S.cur&&S.tab!=='hist')render();tick()} // the date may have changed
 });
 
 /* ---------- start ---------- */
