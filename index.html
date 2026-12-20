@@ -1029,11 +1029,31 @@ const TYPE={
 const TKINDS=Object.keys(TYPE);
 const fmt=s=>`${Math.floor(s/60)}:${pad(s%60)}`;
 const uid=()=>'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
-const defaultTimers=()=>[
-  {id:uid(),name:'Tabata',warm:60,groups:[{n:8,blocks:[{k:'high',s:20},{k:'low',s:10}]}],cool:60},
-  {id:uid(),name:'HIIT 3 levels',warm:120,groups:[{n:4,blocks:[{k:'low',s:40},{k:'med',s:30},{k:'high',s:20}]}],cool:120}
-];
-const timers=()=>S.prefs.timers||(S.prefs.timers=defaultTimers());
+/* Timers every install starts with (older installs get the missing ones once) */
+const SEED_VERSION=2;
+function defaultTimers(){
+  const blk=(k,s)=>({k,s}),grp=(n,...blocks)=>({n,blocks});
+  const tabata={name:'Tabata',warm:120,groups:[grp(8,blk('high',20),blk('low',10))],cool:60};
+  const sport={name:"Men's health sport conditioning",warm:180,groups:[grp(2,blk('med',120),blk('low',60)),grp(8,blk('high',10),blk('low',10)),grp(4,blk('high',30),blk('low',30))],cool:60};
+  const pyramid={name:"Men's health pyramid",warm:60,groups:[30,45,60,90,60,45,30].map(h=>grp(1,blk('high',h),blk('low',60))),cool:60};
+  // the three in a row; between them only 20 s of cool down + 20 s of warm up
+  const gap=()=>grp(1,blk('cool',20),blk('warm',20));
+  const mix={name:'2xHIIT+Tabata',warm:pyramid.warm,groups:[...pyramid.groups,gap(),...sport.groups,gap(),...tabata.groups],cool:tabata.cool};
+  return JSON.parse(JSON.stringify([tabata,sport,pyramid,mix])).map(t=>({id:uid(),...t}));
+}
+function timers(){
+  const L=S.prefs.timers||(S.prefs.timers=[]);
+  if(S.prefs.timersSeed!==SEED_VERSION){
+    S.prefs.timersSeed=SEED_VERSION;
+    for(const t of defaultTimers()){
+      const mine=L.find(x=>x.name===t.name);
+      // the old untouched default Tabata (60 s warm up) takes the new one
+      if(mine&&t.name==='Tabata'&&mine.warm===60&&mine.cool===60&&JSON.stringify(mine.groups)===JSON.stringify(t.groups))mine.warm=t.warm;
+      if(!mine)L.push(t);
+    }
+  }
+  return L;
+}
 
 function flatten(t){
   const P=[];
