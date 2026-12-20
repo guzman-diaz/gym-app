@@ -1058,7 +1058,7 @@ function timerView(){
   const L=timers(),edit=S.tsub==='edit';
   let h=`<div class="row" style="margin:8px 0">${[['run','Timers'],['edit','Create / edit']].map(([v,l])=>`<button class="chip sp ${(edit?'edit':'run')===v?'on':''}" data-act="t-sub" data-v="${v}">${l}</button>`).join('')}</div>`;
   h+=L.map(t=>`<button class="excard tcard" data-act="${edit?'t-edit':'t-start'}" data-id="${t.id}"><span class="nm">${esc(t.name)}<b class="tt">${fmt(totalOf(t))}</b></span>${strip(flatten(t))}<span class="sm">${esc(summary(t))}${edit?' · tap to edit':''}</span></button>`).join('');
-  if(edit)h+=`<button class="big" data-act="t-new">+ New timer</button>`;
+  if(edit)h+=`<button class="big" data-act="t-new">+ New timer</button><div class="two" style="margin-top:0"><button data-act="t-shareall">Share all timers</button><button data-act="t-import">Import timers</button></div><p class="mut small">Sharing sends only the timers (no history) as a link: whoever opens it can add them to their own app.</p>`;
   else if(L.length)h+='<p class="mut small">Tap a timer to start it.</p>';
   if(!L.length)h+='<p class="mut">No timers yet. Open “Create / edit” to make one.</p>';
   return h;
@@ -1082,6 +1082,7 @@ function timerEditor(){
     <div class="card"><label class="field"><span>Cool down (s) · 0 = none</span><span class="tin">${secs('cool',d.cool)}</span></label></div>
     <div class="card">${strip(P)}<p class="small" style="margin:8px 0 0">Total <b>${fmt(P.reduce((a,p)=>a+p.s,0))}</b> · ${P.length} phases</p></div>
     <button class="big pri" data-act="t-save">Save timer</button>
+    <button class="big" style="min-height:48px;font-size:16px" data-act="t-share1">Share this timer</button>
     <div class="two"><button data-act="t-cancel">Cancel</button>${S.tnew?'<span></span>':'<button class="del" data-act="t-del">Delete</button>'}</div>`;
   return h;
 }
@@ -1224,8 +1225,47 @@ function runPause(){
   runDraw();
 }
 
+/* ---------- share timers (no history): a link or a code ---------- */
+const b64u={
+  enc:o=>btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''),
+  dec:c=>JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(c.replace(/-/g,'+').replace(/_/g,'/')),ch=>ch.charCodeAt(0))))
+};
+const tnum=(v,lo,hi)=>Math.min(hi,Math.max(lo,Math.round(+v)||0));
+// whatever arrives from outside is rebuilt field by field
+function cleanTimers(a){
+  if(!Array.isArray(a))throw new Error('format');
+  return a.slice(0,20).map(t=>({name:String(t.name||'Timer').slice(0,40),warm:tnum(t.warm,0,7200),cool:tnum(t.cool,0,7200),
+    groups:(Array.isArray(t.groups)?t.groups:[]).slice(0,20).map(g=>({n:tnum(g.n,1,99),
+      blocks:(Array.isArray(g.blocks)?g.blocks:[]).slice(0,20).filter(b=>TKINDS.includes(b.k)).map(b=>({k:b.k,s:tnum(b.s,1,7200)}))})).filter(g=>g.blocks.length)
+  })).filter(t=>flatten(t).length);
+}
+// no await before navigator.share: it needs the tap itself
+function shareTimers(list){
+  const code=b64u.enc({v:1,timers:list.map(({name,warm,groups,cool})=>({name,warm,groups,cool}))});
+  const text=`Gym timers: ${list.map(t=>t.name).join(', ')}\n${location.origin}${location.pathname}#t=${code}`;
+  const fallback=()=>navigator.clipboard.writeText(text).then(()=>toast('Link copied')).catch(()=>prompt('Copy this link:',text));
+  if(!navigator.share)return fallback();
+  navigator.share({title:'Gym timers',text}).catch(e=>{if(e.name!=='AbortError')fallback()});
+}
+function importTimers(text){
+  let list;
+  try{const m=String(text).match(/[#&?]t=([A-Za-z0-9_-]+)/);list=cleanTimers(b64u.dec(m?m[1]:String(text).trim()).timers)}catch(e){list=[]}
+  if(!list.length){S.msg={er:true,h:'That is not a valid link or code for timers.'};return render()}
+  const have=timers(),key=t=>JSON.stringify([t.warm,t.groups,t.cool]);
+  const fresh=list.filter(t=>!have.some(h=>h.name===t.name&&key(h)===key(t)));
+  if(!fresh.length){S.msg={h:'You already have these timers.'};S.tab='timer';return render()}
+  if(!confirm(`Add ${fresh.length===1?'this timer':fresh.length+' timers'}?\n\n`+fresh.map(t=>`${t.name} · ${fmt(totalOf(t))}`).join('\n')))return;
+  for(const t of fresh){let n=t.name,i=2;while(have.some(h=>h.name===n))n=`${t.name} (${i++})`;have.push({...t,name:n,id:uid()})}
+  S.tab='timer';S.tsub='edit';S.tdraft=null;S.msg={h:`Added ${fresh.length===1?'1 timer':fresh.length+' timers'}.`};
+  changed();render();window.scrollTo(0,0);
+}
+
 function timerClick(a,b){
   const d=b.dataset,D=S.tdraft;
+  S.msg=null;
+  if(a==='t-shareall')return shareTimers(timers());
+  if(a==='t-share1')return shareTimers([D]);
+  if(a==='t-import'){const x=prompt('Paste the link or code you received:');if(x)importTimers(x);return}
   if(a==='t-start')return runStart(d.id);
   if(a==='t-exit'){
     if(R&&!R.done){
@@ -1879,6 +1919,8 @@ async function load(){
   }
   G.cfg=await idbDo('readonly',s=>s.get('github'))||null;
   render();
+  const link=location.hash.match(/^#t=.+/); // a timers link was opened
+  if(link){history.replaceState(history.state,'',location.pathname+location.search);importTimers(link[0])}
   if(B.perm==='granted'&&S.changes)writeFolder();
   uploadPending();
   navigator.storage?.persist?.().catch(()=>{}); // ask the browser never to evict the data
