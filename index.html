@@ -595,6 +595,9 @@ function copyBytes(){
   const copy=new S.SQL.Database(S.db.export());
   try{
     dropUnperformed(copy);
+    // settings, timers and plans live outside the database: they travel inside every copy
+    copy.run('create table if not exists app_state(k text primary key, v text)');
+    copy.run('insert or replace into app_state values(?,?)',['state',JSON.stringify({prefs:S.prefs,meta:S.meta})]);
     const ok=q('pragma integrity_check',[],copy)[0][0];
     if(ok!=='ok')throw new Error('The database fails the integrity check: '+ok);
     return copy.export();
@@ -652,6 +655,23 @@ function askPermission(force){
   if(!B.dir||B.perm==='granted'||(B.asked&&!force))return;
   B.asked=true;
   B.dir.requestPermission({mode:'readwrite'}).then(p=>{B.perm=p;renderTop();if(p==='granted'&&S.changes)writeFolder()}).catch(()=>{});
+}
+// the phone's share sheet: choose Drive (or anything else) to keep the copy
+async function shareCopy(){
+  const changes=S.changes,base=`Gym_${today()}`;
+  const bytes=copyBytes();
+  let lastErr=null;
+  for(const [ext,type] of [['.fitnotes','application/octet-stream'],['.fitnotes.txt','text/plain']]){
+    const f=new File([bytes],base+ext,{type});
+    if(!navigator.canShare||!navigator.canShare({files:[f]}))continue;
+    try{
+      await navigator.share({files:[f],title:f.name});
+      markCopied('share',f.name,changes);S.msg={h:`<b>${esc(f.name)}</b> shared.`};
+      return render();
+    }catch(e){if(e.name==='AbortError')return;lastErr=e}
+  }
+  S.msg={er:true,h:'This browser could not share the file'+(lastErr?' ('+esc(lastErr.message||lastErr)+')':'')+'. Use “Download a copy” and upload it to Drive from the Files app.'};
+  render();
 }
 function downloadCopy(){
   const changes=S.changes,name=`Gym_${today()}.fitnotes`;
@@ -726,6 +746,10 @@ async function importFile(file){
     S.db.close();S.db=db;db=null;
     S.source=file.name;S.meta={};
     if(st)Object.assign(S.prefs,{rest:st[0]||30,auto:st[1]!==0,step:st[2]||2.5});
+    try{ // a copy made by this app also holds settings, timers and plans
+      const row=q("select v from app_state where k='state'",[],S.db)[0];
+      if(row){const a=JSON.parse(row[0]);S.prefs=Object.assign(JSON.parse(JSON.stringify(PREFS)),a.prefs);S.meta=a.meta||{}}
+    }catch(e){}
     buildCatalog();changed();
     S.msg={h:`Loaded <b>${esc(file.name)}</b>: ${n.toLocaleString('en-GB')} sets.`+(kept?` Kept ${kept} that were only in the app.`:'')};
   }catch(e){if(db)db.close();S.msg={er:true,h:esc(e.message||e)}}
@@ -973,8 +997,10 @@ function settingsView(){
     <p>${nSets(S.db).toLocaleString('en-GB')} sets stored in this browser.<br><span class="mut small">Last backup outside the browser: ${when}${S.backup?' · '+esc(S.backup.name):''}${S.changes?` · <span class="warn">${S.changes} changes not backed up</span>`:''}</span></p>
     ${folder}${B.error?`<div class="msg er">${esc(B.error)}</div>`:''}
     <button class="big pri" data-act="save-copy">Back up now</button>
+    ${navigator.canShare?'<button class="big" data-act="share">Share a copy (Drive, …)</button>':''}
     <button class="big" data-act="download">Download a copy</button>
     <button class="big" data-act="load">Load a backup (FitNotes or this app)</button>
+    <p class="mut small">Copies include your settings, timers and plans. To restore one kept in Drive, choose “Load a backup” and pick it from Drive.</p>
     <p class="mut small">Loading a backup replaces the data with the file’s, and also keeps any sets that exist only in the app.${S.source?' Last file loaded: '+esc(S.source)+'.':''}</p></div>
   ${ghCard()}
   <div class="card"><h2>Rest timer</h2>${num('rest','Seconds',5)}${ck('auto','Start when a set is saved')}${ck('sound','Beep')}${ck('vibrate','Vibrate')}</div>
@@ -1758,6 +1784,7 @@ document.addEventListener('click',ev=>{
   const a=b.dataset.act,k=b.dataset.k,date=b.dataset.d8;
   if(a==='reststop'){restEnd=0;return tick()}
   if(a.startsWith('t-'))return timerClick(a,b);
+  if(a==='share')return void shareCopy(); // needs the tap itself: no awaiting before it
   if(a==='rest15'){restEnd=Math.max(restEnd,Date.now())+15000;rang=false;return tick()}
   if(a!=='save-copy'&&a!=='folder'&&a!=='nofolder')askPermission();
   if(a==='load')return $('#file').click();
